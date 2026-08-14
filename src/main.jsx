@@ -42,6 +42,13 @@ function App(){
   const [trackHeight,setTrackHeight]=useState(null)
   const [hasInteracted,setHasInteracted]=useState(false)
   const [menuDocked,setMenuDocked]=useState(false)
+  const [zoomed,setZoomed]=useState(false)
+  const [zoomOrigin,setZoomOrigin]=useState('50% 50%')
+  const [pan,setPan]=useState({x:0,y:0})
+  const [zoomHintDismissed,setZoomHintDismissed]=useState(false)
+  const [panning,setPanning]=useState(false)
+  const touchRef = useRef({startX:0,startY:0,startTime:0,moved:false,panBase:{x:0,y:0}})
+  const lastTapRef = useRef({time:0,x:0,y:0})
   const sectionHeadRef = useRef(null)
   const personalHeadRef = useRef(null)
   const trackRef = useRef(null)
@@ -162,6 +169,53 @@ function App(){
     return ()=>window.removeEventListener('keydown',onKey)
   },[focused])
 
+  // Every new photo opens flat — a leftover zoom/pan from the previous one
+  // would be disorienting.
+  useEffect(()=>{ setZoomed(false); setPan({x:0,y:0}) },[focusedId])
+
+  const ZOOM_SCALE = 3
+  const PAN_LIMIT = 160
+
+  const onFocusTouchStart=(e)=>{
+    const t=e.touches[0]
+    touchRef.current={startX:t.clientX,startY:t.clientY,startTime:Date.now(),moved:false,panBase:{...pan}}
+    if(zoomed) setPanning(true)
+  }
+  const onFocusTouchMove=(e)=>{
+    if(!zoomed) return
+    const t=e.touches[0]
+    const dx=t.clientX-touchRef.current.startX
+    const dy=t.clientY-touchRef.current.startY
+    if(Math.abs(dx)>6||Math.abs(dy)>6) touchRef.current.moved=true
+    const clamp=(v)=>Math.max(-PAN_LIMIT,Math.min(PAN_LIMIT,v))
+    setPan({x:clamp(touchRef.current.panBase.x+dx),y:clamp(touchRef.current.panBase.y+dy)})
+  }
+  const onFocusTouchEnd=(e)=>{
+    setPanning(false)
+    const dt=Date.now()-touchRef.current.startTime
+    if(touchRef.current.moved || dt>=400) return
+    const t=e.changedTouches[0]
+    const now=Date.now()
+    const dx=t.clientX-lastTapRef.current.x
+    const dy=t.clientY-lastTapRef.current.y
+    const isDoubleTap = now-lastTapRef.current.time<320 && Math.hypot(dx,dy)<40
+    if(isDoubleTap){
+      if(zoomed){
+        setZoomed(false); setPan({x:0,y:0})
+      } else {
+        const rect=e.currentTarget.getBoundingClientRect()
+        const xPct=((t.clientX-rect.left)/rect.width)*100
+        const yPct=((t.clientY-rect.top)/rect.height)*100
+        setZoomOrigin(`${xPct}% ${yPct}%`)
+        setZoomed(true)
+      }
+      setZoomHintDismissed(true)
+      lastTapRef.current={time:0,x:0,y:0}
+    } else {
+      lastTapRef.current={time:now,x:t.clientX,y:t.clientY}
+    }
+  }
+
   return <>
     <header className="nav">
       <a className="brand" href="#inicio" aria-label="Arte y Madera inicio"><img className="brandLogo" src="assets/Logo%20Arte%20y%20Madera-18.svg" alt="Arte y Madera"/></a>
@@ -174,7 +228,7 @@ function App(){
         <div className="heroScrim"></div>
         <div className="heroCopy">
           <p className="eyebrow">Avisos premium en madera · Hechos a medida</p>
-          <h1>El nombre de tu lugar merece <em>presencia.</em></h1>
+          <h1>El nombre de tu lugar merece <em>distinción.</em></h1>
           <p className="heroText">Diseñamos y fabricamos piezas únicas que convierten una entrada en parte de la identidad del lugar.</p>
           <div className="heroActions"><a className="button cream" href="#coleccion">Explorar colección <span>↓</span></a><a className="textLink light" href="#proceso">Conocer el proceso</a></div>
         </div>
@@ -217,9 +271,25 @@ function App(){
             </div>
 
             {focused && <div className="stageFocus">
-              <img src={focused.context||focused.design} alt={focused.name} style={!focused.context?{objectFit:'contain'}:undefined}/>
+              <div className={`stageFocusBackdrop ${!focused.context?'no-context':''}`} style={focused.context?{backgroundImage:`url(${focused.context})`}:undefined}></div>
+              <img
+                src={focused.context||focused.design}
+                alt={focused.name}
+                className={`${zoomed?'is-zoomed':''} ${panning?'is-panning':''}`}
+                style={{
+                  ...(!focused.context?{objectFit:'contain'}:undefined),
+                  transformOrigin:zoomOrigin,
+                  transform:zoomed?`translate(${pan.x}px,${pan.y}px) scale(${ZOOM_SCALE})`:undefined,
+                }}
+                onTouchStart={onFocusTouchStart}
+                onTouchMove={onFocusTouchMove}
+                onTouchEnd={onFocusTouchEnd}
+              />
+              {!zoomHintDismissed && <div className="stageZoomHint"><span className="stageZoomHintIcon">⊕</span>Doble toque para ampliar</div>}
               <div className="stageFocusScrim"></div>
-              <button className="stageBack" onClick={unfocus} aria-label="Volver al menú de la colección"><span className="stageBackIcon">×</span>Volver a la colección</button>
+              <button className="stageBack" onClick={unfocus} aria-label="Volver al menú de la colección">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
+              </button>
               <div className="stageFocusInfo">
                 <p className="eyebrow">{focused.type} · {focused.style}{!focused.context && ' · Diseño'}</p>
                 <h3>{focused.name}</h3>
